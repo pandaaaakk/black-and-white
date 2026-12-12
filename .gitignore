@@ -1,0 +1,11 @@
+node_modules/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+/cloudflared.exe
+/v1-lan/cloudflared.exe
+/config.yml
+/v1-lan/config.yml
+*.log
