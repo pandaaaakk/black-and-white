@@ -1,0 +1,18 @@
+{
+  "name": "black-white-server",
+  "version": "2.0.0",
+  "private": true,
+  "description": "黑与白 · 双人在线卡牌对战服务",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "lan": "node src/index.js --lan --open",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
