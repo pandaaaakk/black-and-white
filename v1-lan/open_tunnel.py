@@ -1,0 +1,111 @@
+"""Share the local Black & White game through a temporary Cloudflare URL."""
+
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener, urlopen
+
+
+ROOT = Path(__file__).resolve().parent
+GAME = "http://127.0.0.1:8765"
+CLIENT = ROOT / "cloudflared.exe"
+PUBLIC_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com\b", re.I)
+PROVISION_LIMIT = re.compile(r"provisioning failed with status 429\b", re.I)
+
+
+def check_game(origin, opener):
+    with opener(origin + "/api/info", timeout=5) as response:
+        info = json.load(response)
+    if not isinstance(info, dict) or info.get("cardReveal") != "match_end":
+        raise ValueError("这个地址没有返回新版《黑与白》的游戏信息")
+
+
+def verify_public(origin, process):
+    # The temporary hostname can take a moment to reach the registered tunnel.
+    for delay in (0, 3, 6, 12):
+        if process.poll() is not None:
+            return
+        time.sleep(delay)
+        try:
+            check_game(origin, urlopen)
+        except HTTPError as exc:
+            error = f"HTTP {exc.code}"
+            if exc.code == 429:
+                break
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+        else:
+            print(f"公网验证通过。你和朋友都可以在浏览器打开：\n{origin}", flush=True)
+            return
+    print(f"隧道已注册，本机尚未验证公网访问（{error}）。"
+          f"可用手机流量测试：\n{origin}", flush=True)
+
+
+def run_tunnel():
+    process = subprocess.Popen(
+        [str(CLIENT), "tunnel", "--no-autoupdate", "--url", GAME],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf-8", errors="replace",
+    )
+    url, registered, shared, limited = "", False, False, False
+    try:
+        for line in process.stdout:
+            if not url:
+                match = PUBLIC_URL.search(line)
+                if match:
+                    url = match.group()
+            if "Registered tunnel connection" in line:
+                registered = True
+            if not shared and url and registered:
+                verify_public(url, process)
+                if process.poll() is None:
+                    print("保持游戏和本窗口开启。房主创建房间后，把邀请链接发给朋友。按 Ctrl+C 结束公网访问。", flush=True)
+                shared = True
+            if PROVISION_LIMIT.search(line):
+                limited = True
+            if "failed" in line.lower() or " ERR " in line:
+                print(line.strip(), flush=True)
+        return process.wait(), limited and not registered
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        process.stdout.close()
+
+
+def main():
+    if not CLIENT.is_file():
+        print("项目目录中找不到 cloudflared.exe。")
+        return 1
+    try:
+        check_game(GAME, build_opener(ProxyHandler({})).open)
+    except (OSError, ValueError) as exc:
+        print(f"请先用 start-game.cmd 启动 8765 上的新版游戏。\n本机检查：{exc}")
+        return 1
+    for delay in (0, 60, 120):
+        if delay:
+            print(f"Cloudflare 对创建请求限流。等待 {delay} 秒后再试，按 Ctrl+C 可取消。", flush=True)
+            time.sleep(delay)
+        print("正在向 Cloudflare 申请游戏临时网址…", flush=True)
+        code, limited = run_tunnel()
+        if not limited:
+            return code
+    print("三次申请都收到 429，尚未创建公网隧道。请稍后再试。")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("\n本次公网分享已停止。")
+    except OSError as exc:
+        sys.exit(f"启动隧道失败：{exc}")
