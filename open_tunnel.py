@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,10 +19,10 @@ PROVISION_LIMIT = re.compile(r"provisioning failed with status 429\b", re.I)
 
 
 def check_game(origin, opener):
-    with opener(origin + "/api/info", timeout=5) as response:
+    with opener(origin + "/healthz", timeout=5) as response:
         info = json.load(response)
-    if not isinstance(info, dict) or info.get("cardReveal") != "match_end":
-        raise ValueError("这个地址没有返回新版《黑与白》的游戏信息")
+    if not isinstance(info, dict) or info.get("game") != "black-white" or info.get("protocol") != 2:
+        raise ValueError("这个地址没有返回《黑与白》第二版的健康检查结果")
 
 
 def verify_public(origin, process):
@@ -45,9 +46,9 @@ def verify_public(origin, process):
           f"可用手机流量测试：\n{origin}", flush=True)
 
 
-def run_tunnel():
+def run_tunnel(client):
     process = subprocess.Popen(
-        [str(CLIENT), "tunnel", "--no-autoupdate", "--url", GAME],
+        [client, "tunnel", "--no-autoupdate", "--url", GAME],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         encoding="utf-8", errors="replace",
     )
@@ -82,8 +83,9 @@ def run_tunnel():
 
 
 def main():
-    if not CLIENT.is_file():
-        print("项目目录中找不到 cloudflared.exe。")
+    client = str(CLIENT) if CLIENT.is_file() else shutil.which("cloudflared")
+    if not client:
+        print("请安装 cloudflared 并加入 PATH，或把 cloudflared.exe 放在项目根目录。")
         return 1
     try:
         check_game(GAME, build_opener(ProxyHandler({})).open)
@@ -95,7 +97,7 @@ def main():
             print(f"Cloudflare 对创建请求限流。等待 {delay} 秒后再试，按 Ctrl+C 可取消。", flush=True)
             time.sleep(delay)
         print("正在向 Cloudflare 申请游戏临时网址…", flush=True)
-        code, limited = run_tunnel()
+        code, limited = run_tunnel(client)
         if not limited:
             return code
     print("三次申请都收到 429，尚未创建公网隧道。请稍后再试。")
