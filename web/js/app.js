@@ -11,6 +11,7 @@ const toastEl = $("#toast");
 
 // ───────────── 本地存储 ─────────────
 const params = new URLSearchParams(location.search);
+const localPage = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].includes(location.hostname);
 const namespace = (params.get("profile") || "").replace(/[^\w-]/g, "").slice(0, 16);
 const ID_KEY = "bw.identity" + (namespace ? "." + namespace : "");
 const LANG_KEY = "bw.lang";
@@ -45,7 +46,10 @@ const S = {
     welcomed: false,
     lobby: { rooms: [], online: 0, searching: 0 },
     room: null,
-    prev: null,
+    version: "",
+    lanOrigins: [],
+    sharing: null,
+    cloud: false,
     searching: false,
     timing: { reveal: 2000, result: 4000 },
     turnChoices: [15, 30, 60],
@@ -64,7 +68,14 @@ const S = {
 
 const net = new Net({
     hello: () => ({ t: "hello", id: identity.id || undefined, secret: identity.secret || undefined, name: identity.name, avatar: identity.avatar }),
-    onStatus: status => { S.status = status; renderTopbar(); },
+    onStatus: status => {
+        S.status = status;
+        if (status === "offline" && S.sharing) {
+            S.sharing = { state: "connecting" };
+            if (S.view === "waiting" || S.view === "lobby") render();
+        }
+        renderTopbar();
+    },
     onMessage: handle,
 });
 
@@ -104,6 +115,22 @@ function card(c, extra = "") {
 }
 
 // ───────────── 消息处理 ─────────────
+function resetRoom() {
+    S.room = null;
+    S.selected = null;
+    S.emoteOpen = false;
+    S.animKey = "";
+    S.bubbles = {};
+    if (dialog.open && ["leave", "room-form", "invite"].includes(dialog.dataset.kind)) dialog.close();
+}
+
+function joinInvitation() {
+    if (!S.pendingInvite || S.room || dialog.open || S.status !== "online") return;
+    const code = S.pendingInvite;
+    S.pendingInvite = "";
+    tryJoin(code, "player");
+}
+
 function handle(msg) {
     switch (msg.t) {
         case "welcome": {
@@ -113,25 +140,39 @@ function handle(msg) {
             identity.avatar = msg.profile.avatar;
             saveIdentity();
             S.welcomed = true;
+            S.version = msg.version || "";
+            S.lanOrigins = msg.lanOrigins || [];
+            S.sharing = msg.sharing || null;
+            S.cloud = !!msg.cloud;
+            // 断线期间的 left 和 queue 消息可能未送达，以本次握手为准。
+            if (S.room && S.room.code !== msg.roomCode) {
+                resetRoom();
+                toast(t("left.expired"));
+            }
+            if (S.searching && !msg.queued && !msg.roomCode) toast(t("lobby.queueLost"));
+            S.searching = !!msg.queued;
+            if (msg.roomCode) S.pendingInvite = "";
             if (msg.emotes) S.emotes = msg.emotes;
             if (msg.turnChoices) S.turnChoices = msg.turnChoices;
             if (msg.timing) S.timing = msg.timing;
             renderTopbar();
-            if (!S.room) render();
+            if (!msg.roomCode) render();
             if (firstVisit && !S.profileShown) {
                 S.profileShown = true;
                 profileDialog(true);
             }
             break;
         }
+        case "sharing":
+            S.sharing = msg.sharing;
+            if (S.view === "waiting") render();
+            else if (S.view === "lobby" && $("#share-status")) $("#share-status").outerHTML = sharingStatus();
+            else if (S.sharing.state !== "ready") toast(t("share.interrupted"));
+            break;
         case "lobby":
             S.lobby = msg;
             if (S.room) break;
-            if (S.pendingInvite) {
-                const code = S.pendingInvite;
-                S.pendingInvite = "";
-                tryJoin(code, "player");
-            }
+            joinInvitation();
             if (S.view === "lobby") updateLobby();
             else render();
             break;
@@ -143,12 +184,8 @@ function handle(msg) {
             acceptRoom(msg.room);
             break;
         case "left":
-            S.room = null;
-            S.prev = null;
-            S.selected = null;
-            S.emoteOpen = false;
+            resetRoom();
             if (msg.reason !== "left") toast(t("left." + msg.reason));
-            if (dialog.open && dialog.dataset.kind === "leave") dialog.close();
             render();
             break;
         case "emote":
@@ -177,7 +214,7 @@ function handle(msg) {
 
 function acceptRoom(room) {
     const prev = S.room;
-    S.prev = prev;
+    S.searching = false;
     S.room = room;
     if (dialog.open && dialog.dataset.kind === "password") dialog.close();
     const m = room.match;
@@ -207,6 +244,7 @@ function tryJoin(code, as, password) {
 
 // ───────────── 顶栏 ─────────────
 function renderTopbar() {
+    $(".brand").setAttribute("aria-label", t("nav.lobby"));
     $("#brand-name").textContent = t("brand");
     $("#nav-lobby").textContent = t("nav.lobby");
     $("#nav-rules").textContent = t("nav.rules");
@@ -230,26 +268,39 @@ function render() {
     }
     const room = S.room;
     if (!room) {
-        S.view = "lobby";
+        setView("lobby");
         main.innerHTML = lobbyView();
         updateLobby();
         return;
     }
     const seated = room.seats.every(Boolean);
     if (room.phase === "playing") {
-        S.view = "table";
+        setView("table");
         main.innerHTML = tableView();
     } else if (room.phase === "finished" && room.match && seated && !room.forfeit) {
-        S.view = "end";
+        setView("end");
         main.innerHTML = endView();
     } else {
-        S.view = "waiting";
+        setView("waiting");
         main.innerHTML = waitingView();
     }
     S.fresh = false;
 }
 
+function setView(view) {
+    if (S.view !== view) window.scrollTo(0, 0);
+    S.view = view;
+}
+
 // ───────────── 大厅 ─────────────
+function sharingStatus() {
+    if (!S.sharing) return "";
+    const { state, origin } = S.sharing;
+    return `<p id="share-status" role="status" class="share-status ${state === "ready" ? "ready" : ""}">
+        ${esc(t("share." + state))}${origin ? ` · ${esc(new URL(origin).host)}` : ""}
+    </p>`;
+}
+
 function lobbyView() {
     return `<section class="hero">
         <div class="hero-art" aria-hidden="true">
@@ -257,6 +308,8 @@ function lobbyView() {
         </div>
         <h1>${esc(t("hero.title"))}</h1>
         <p class="hero-sub">${esc(t("hero.sub")).replace("\n", "<br>")}</p>
+        ${sharingStatus()}
+        ${S.cloud ? `<button class="btn link small" data-action="copy-lobby">${icon("link")}${t("cloud.copy")}</button>` : ""}
         <div class="hero-actions" id="hero-actions"></div>
         <form class="code-join" id="code-form" autocomplete="off">
             <input id="code-input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="${esc(t("lobby.codePh"))}" aria-label="${esc(t("lobby.codePh"))}" required>
@@ -284,7 +337,9 @@ function updateLobby() {
         : `<button class="btn primary large" data-action="quick">${icon("bolt")}${t("lobby.quick")}</button>
            <button class="btn link large" data-action="create">${t("lobby.create")}${icon("chevron")}</button>`;
     const { online, searching } = S.lobby;
-    $("#lobby-meta").textContent = t("lobby.online", { n: online }) + (searching ? " · " + t("lobby.inQueue", { n: searching }) : "");
+    $("#lobby-meta").textContent = t("lobby.online", { n: online })
+        + (searching ? " · " + t("lobby.inQueue", { n: searching }) : "")
+        + (S.version ? " · v" + S.version : "");
     for (const btn of document.querySelectorAll("[data-filter]")) btn.setAttribute("aria-selected", btn.dataset.filter === S.filter);
     const isOpen = room => room.phase !== "playing" && room.seats.includes(null);
     const rooms = S.lobby.rooms.filter(room => S.filter === "all" || isOpen(room));
@@ -363,13 +418,15 @@ function waitingView() {
         ${banner}
         <div class="w-head">
             <span class="eyebrow">${t("room.code")}</span>
-            <button class="code" data-action="copy-code" title="${esc(t("room.copyLink"))}">${formatCode(room.code)}</button>
+            <button class="code" data-action="copy-code" title="${esc(t("room.copyCode"))}">${formatCode(room.code)}</button>
             <h1>${esc(roomName(room))}</h1>
             <div class="chips">${chips}</div>
             <div class="w-tools">
-                <button class="btn link" data-action="copy-link">${icon("link")}${t("room.copyLink")}</button>
+                <button class="btn link" data-action="copy-link" ${S.sharing && S.sharing.state !== "ready" ? "disabled" : ""}>${icon("link")}${t(S.sharing ? "share.copy" : "room.copyLink")}</button>
                 ${isHost ? `<button class="btn link" data-action="settings">${icon("gear")}${t("room.edit")}</button>` : ""}
             </div>
+            ${sharingStatus()}
+            ${localPage && S.lanOrigins.length === 1 ? `<p class="hint">${t("room.lan")} · ${esc(S.lanOrigins[0])}</p>` : ""}
         </div>
         <div class="seats">${seatCard(0)}<span class="vs">vs</span>${seatCard(1)}</div>
         <div class="w-actions">${action}<p class="hint">${t("room.startHint")}</p></div>
@@ -405,6 +462,8 @@ function band(room, seat, view, position) {
     const emote = isMe && position === "bottom"
         ? `<div class="emote-wrap"><button class="btn round" data-action="emote-menu" aria-label="${t("game.emote")}" aria-expanded="${S.emoteOpen}">${icon("chat")}</button>
             ${S.emoteOpen ? `<div class="emote-pop">${S.emotes.map(id => `<button data-emote="${id}">${esc(t("emote." + id))}</button>`).join("")}</div>` : ""}</div>` : "";
+    const playButton = isMe && position === "bottom" && active
+        ? `<button class="btn primary play-btn" data-action="play" ${S.selected === null ? "disabled" : ""}>${S.selected === null ? t("game.pick") : t("game.playN", { n: S.selected })}</button>` : "";
     return `<div class="band ${position} ${active ? "active" : ""}">
         <div class="who">
             <div class="avatar-wrap">${avatar(p.avatar, 44)}
@@ -415,7 +474,7 @@ function band(room, seat, view, position) {
             </div>
         </div>
         ${mini}
-        <div class="band-end">${emote}<span class="score ${S.fresh && m.phase === "result" && m.history.at(-1)?.winner === seat ? "bump" : ""}">${m.score[seat]}</span></div>
+        <div class="band-end">${playButton}${emote}<span class="score ${S.fresh && m.phase === "result" && m.history.at(-1)?.winner === seat ? "bump" : ""}">${m.score[seat]}</span></div>
     </div>`;
 }
 
@@ -494,10 +553,7 @@ function handView(room, view) {
     const cards = m.hands[me].slice().sort((a, b) => a.v - b.v);
     const hand = cards.map(c => `<button class="card-btn ${S.selected === c.v ? "chosen" : ""}" data-card="${c.v}" ${myTurn ? "" : "disabled"}
         aria-pressed="${S.selected === c.v}" aria-label="${esc(t("card." + c.c))} ${c.v}">${card(c)}</button>`).join("");
-    const button = myTurn
-        ? `<button class="btn primary large" data-action="play" ${S.selected === null ? "disabled" : ""}>${S.selected === null ? t("game.pick") : t("game.playN", { n: S.selected })}</button>`
-        : "";
-    return `<div class="hand ${myTurn ? "my-turn" : ""}">${hand}</div><div class="hand-actions">${button}</div>`;
+    return `<div class="hand ${myTurn ? "my-turn" : ""}">${hand}</div>`;
 }
 
 function tableView() {
@@ -532,14 +588,16 @@ function endView() {
     else title = a > b ? t("end.win") : t("end.lose");
     const ties = m.history.filter(h => h.winner === null).length;
     const columns = m.history.map((h, i) => {
-        const rel = h.winner === null ? "=" : h.winner === view.bottom ? "&gt;" : "&lt;";
+        // 胜负以上排玩家为准，观众视角上排为座位 0。
         const cls = h.winner === null ? "tie" : h.winner === view.bottom ? "win" : "loss";
+        const rel = t("recap." + cls);
         const lead = seat => (h.leader === seat ? `<span class="lead-dot" title="${t("game.lead")}"></span>` : `<span class="lead-dot none"></span>`);
+        const mark = seat => (h.winner === seat ? "won" : "");
         return `<div class="recap-col ${cls}" style="--i:${i}">
             <span class="rn">${i + 1}</span>
-            ${lead(view.top)}${card(h.cards[view.top], "small")}
+            ${lead(view.bottom)}${card(h.cards[view.bottom], "small " + mark(view.bottom))}
             <span class="rel">${rel}</span>
-            ${card(h.cards[view.bottom], "small")}${lead(view.bottom)}
+            ${card(h.cards[view.top], "small " + mark(view.top))}${lead(view.top)}
         </div>`;
     }).join("");
     const myReady = me !== null && room.seats[me]?.ready;
@@ -559,7 +617,7 @@ function endView() {
         ${ties ? `<p class="muted">${t("end.ties", { n: ties })}</p>` : ""}
         <div class="recap">
             <div class="recap-head"><h2>${t("end.recap")}</h2><p>${t("end.recapHint")}</p></div>
-            <div class="recap-labels"><span>${esc(label(room, view.top))}</span><span>${esc(label(room, view.bottom))}</span></div>
+            <div class="recap-labels"><span>${esc(label(room, view.bottom))}</span><span>${esc(label(room, view.top))}</span></div>
             <div class="recap-grid">${columns}</div>
         </div>
         <div class="end-actions">${actions}</div>
@@ -641,12 +699,37 @@ function kickedDialog() {
 dialog.addEventListener("cancel", event => {
     if (dialog.dataset.kind === "kicked") event.preventDefault();
 });
+dialog.addEventListener("close", joinInvitation);
 dialog.addEventListener("click", event => {
     if (event.target === dialog && dialog.dataset.kind !== "kicked" && dialog.dataset.kind !== "profile") dialog.close();
 });
 
 // ───────────── 复制 ─────────────
-async function copyText(text) {
+function copyInvite(index) {
+    if (!S.room) return;
+    if (S.sharing) {
+        if (S.sharing.state !== "ready" || !S.sharing.origin) return;
+        copyText(`${S.sharing.origin}/?room=${S.room.code}`, "share.copied");
+        return;
+    }
+    const useLan = localPage && !S.cloud;
+    const origins = useLan ? S.lanOrigins : [location.origin];
+    if (!origins.length) {
+        openDialog("invite", dialogHead(t("room.copyLink"), t("room.noLan")));
+        return;
+    }
+    if (origins.length > 1 && index === undefined) {
+        const options = origins.map((origin, i) => `<button class="btn ghost wide" data-action="copy-link" data-index="${i}">${icon("copy")}${esc(origin)}</button>`);
+        openDialog("invite", dialogHead(t("room.lan"), t("room.chooseLan")) + options.join(""));
+        return;
+    }
+    const origin = origins[index ?? 0];
+    if (!origin) return;
+    if (dialog.open && dialog.dataset.kind === "invite") dialog.close();
+    copyText(`${origin}/?room=${S.room.code}`, useLan ? "room.lanCopied" : "room.copied");
+}
+
+async function copyText(text, message = "room.copied") {
     try {
         if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
         else {
@@ -659,9 +742,9 @@ async function copyText(text) {
             area.remove();
             if (!ok) throw new Error("copy");
         }
-        toast(t("room.copied"));
+        toast(t(message));
     } catch {
-        toast(t("room.copyFail"));
+        toast(t(message === "cloud.copied" ? "cloud.failed" : "room.copyFail"));
     }
 }
 
@@ -725,7 +808,8 @@ document.addEventListener("click", event => {
         case "leave": leaveDialog(); break;
         case "leave-now": if (dialog.open) dialog.close(); send({ t: "leave" }); break;
         case "copy-code": copyText(S.room.code); break;
-        case "copy-link": copyText(`${location.origin}/?room=${S.room.code}`); break;
+        case "copy-lobby": if (S.cloud) copyText(`${location.origin}/`, "cloud.copied"); break;
+        case "copy-link": copyInvite(target.dataset.index); break;
         case "play": playSelected(); break;
         case "emote-menu": S.emoteOpen = !S.emoteOpen; render(); break;
         case "reconnect": dialog.close(); net.connect(); break;
@@ -773,7 +857,7 @@ document.addEventListener("input", event => {
 document.addEventListener("keydown", event => {
     if (dialog.open || S.view !== "table" || event.target.closest("input, textarea")) return;
     const m = S.room?.match;
-    if (!m || m.active !== S.room.me.seat) return;
+    if (!m || m.active === null || m.active !== S.room.me.seat || event.repeat) return;
     if (/^[1-9]$/.test(event.key)) {
         const value = Number(event.key);
         if (m.hands[S.room.me.seat].some(c => c.v === value)) {
@@ -781,6 +865,7 @@ document.addEventListener("keydown", event => {
             render();
         }
     } else if (event.key === "Enter" && S.selected !== null) {
+        event.preventDefault();
         playSelected();
     } else if (event.key === "Escape" && S.selected !== null) {
         S.selected = null;
