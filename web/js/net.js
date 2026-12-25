@@ -12,7 +12,7 @@ export class Net {
     }
 
     url() {
-        // 以后 Electron 版可以通过 window.BW_SERVER 指向云端服务器
+        // A desktop client can supply a server URL. Browsers use the page host and WSS on HTTPS.
         if (window.BW_SERVER) return window.BW_SERVER.replace(/^http/, "ws").replace(/\/$/, "") + "/ws";
         return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
     }
