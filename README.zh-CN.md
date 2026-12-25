@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+https://black-and-white-ii57.onrender.com/
+
 双人在线卡牌游戏。手机、电脑都能玩，无需下载。
 
 1. 取个昵称，点击「创建房间」。
