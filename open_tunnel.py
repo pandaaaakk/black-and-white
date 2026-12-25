@@ -88,7 +88,8 @@ def run_tunnel(client, game):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=os.getenv("PORT", "8765"))
+    parser.add_argument("--port", type=int, default=os.getenv("PORT", "8765"),
+                        help="Port of the running game server (default: %(default)s)")
     port = parser.parse_args().port
     if not 1 <= port <= 65535:
         parser.error("端口应为 1 到 65535")
