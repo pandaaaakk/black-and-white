@@ -1,7 +1,7 @@
 "use strict";
-// 黑与白：HTTP 静态资源 + WebSocket 对战服务。
-// 用法：node src/index.js [--port 8765] [--host 0.0.0.0] [--open]
-// 环境变量：PORT、HOST、GAME_CLOUD、ALLOWED_ORIGINS（逗号分隔，留空表示只允许同源）
+// Black & White serves the web client and WebSocket matches from one process.
+// From the repository root: node server/src/index.js [--port 8765] [--host 0.0.0.0] [--open]
+// Environment: PORT, HOST, GAME_CLOUD and ALLOWED_ORIGINS (comma-separated, same origin by default).
 
 const http = require("node:http");
 const fs = require("node:fs");

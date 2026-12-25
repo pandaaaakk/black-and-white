@@ -1,4 +1,6 @@
-# 黑与白 3.1 · 云端版
+# [Play Black & White online](https://black-and-white-ii57.onrender.com/)
+
+[English](https://github.com/pandaaaakk/black-and-white/blob/main/README.md) · [Chinese](https://github.com/pandaaaakk/black-and-white/blob/main/README.zh-CN.md)
 
 两人各持 1 至 9 点的牌，后手看先手的牌色应对。打满九轮后比较胜局数，并公开双方每轮的点数。游戏思路来自《Lying Man》中 PDD 和半个橙子的对弈。
 

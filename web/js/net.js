@@ -1,4 +1,4 @@
-// 黑与白：WebSocket 连接，断线自动重连
+// Black & White connects to the game server over WebSocket and retries after disconnects.
 export class Net {
     constructor({ onMessage, onStatus, hello }) {
         this.onMessage = onMessage;

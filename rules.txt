@@ -1,3 +1,15 @@
+Black & White 3.1 — Rules
+
+Each player starts with cards 1 through 9. Odd cards are white and even cards are black.
+You can see the colors of your opponent's remaining cards, but only your own numbers.
+
+The first leader is chosen at random. The leader plays a card face down. The other player
+sees its color and plays a card in response. The higher card scores one point and leads
+the next round. On a tie, nobody scores and the same player leads again.
+
+After nine rounds, all cards are revealed. The player with more points wins. Equal scores
+mean a draw. If both players select Ready again, a new match begins.
+
 《黑与白》3.1 游戏规则
 
 一、开局

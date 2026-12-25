@@ -16,7 +16,7 @@ CLOUD_URL = "https://black-and-white-ii57.onrender.com/"
 
 @contextmanager
 def public_game():
-    command = [str(ROOT / "公网联机.cmd")] if os.name == "nt" else ["node", "server/src/online.js"]
+    command = [str(ROOT / "start-public.cmd")] if os.name == "nt" else ["node", "server/src/online.js"]
     command.extend(["--no-open", "--stop-on-eof"])
     with subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           encoding="utf-8") as server:

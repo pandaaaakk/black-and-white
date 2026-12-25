@@ -1,4 +1,4 @@
-"""Share the local Black & White game through a temporary Cloudflare URL."""
+"""Share a local server through Cloudflare. For the hosted game, open play-online.url."""
 
 import argparse
 import json
