@@ -28,16 +28,16 @@ function fakeClock() {
     };
 }
 
-function client(lobby, name) {
+function client(lobby, name, previous) {
     const inbox = [];
     const c = { inbox, closed: false };
     c.session = lobby.connect(msg => inbox.push(msg), () => { c.closed = true; });
     c.send = msg => c.session.receive(msg);
     c.last = t => [...inbox].reverse().find(m => m.t === t);
     c.room = () => c.last("room")?.room;
-    c.send({ t: "hello", name, avatar: 1 });
+    c.send({ t: "hello", name, avatar: 1, id: previous?.id, secret: previous?.secret });
     c.id = c.last("welcome").id;
-    c.secret = c.last("welcome").secret;
+    c.secret = c.last("welcome").secret ?? previous?.secret;
     return c;
 }
 
@@ -173,6 +173,75 @@ test("超时自动随机出牌", () => {
     assert.equal(after.match.hands[leaderSeat].length, 8);
 });
 
+test("完整对局后换人不会继承复盘、比分或准备状态", () => {
+    const pair = seatedPair();
+    const { a, b, clock, lobby, code } = pair;
+    const watcher = client(lobby, "观众");
+    watcher.send({ t: "join", code, as: "spectator" });
+    start(pair);
+    for (let card = 1; card <= 9; card++) {
+        for (let turn = 0; turn < 2; turn++) {
+            const active = a.room().match.active;
+            [a, b][active].send({ t: "play", card: active ? 10 - card : card });
+        }
+        clock.advance(6000);
+    }
+    assert.deepEqual(a.room().match.score, [4, 4]);
+    watcher.send({ t: "leave" });
+    a.send({ t: "ready" });
+    assert.equal(b.room().match.history.length, 9);
+    b.send({ t: "leave" });
+    assert.equal(a.room().match, null);
+    const c = client(lobby, "丙");
+    c.send({ t: "join", code });
+    for (const player of [a, c]) {
+        assert.equal(player.room().phase, "waiting");
+        assert.equal(player.room().match, null);
+        assert.ok(player.room().seats.every(p => !p.ready));
+    }
+    const game = start({ a, b: c });
+    assert.deepEqual(game.match.score, [0, 0]);
+    assert.equal(game.game, 2);
+    assert.equal(game.match.history.length, 0);
+});
+
+test("重连握手区分保留座位、过期、重启和队列取消", () => {
+    const { a, lobby, clock, code } = seatedPair();
+    a.session.close();
+    clock.advance(59999);
+    const back = client(lobby, "甲", a);
+    assert.equal(back.last("welcome").roomCode, code);
+    assert.equal(back.last("welcome").version, require("../package.json").version);
+    back.session.close();
+    clock.advance(60000);
+    const expired = client(lobby, "甲", back);
+    assert.equal(expired.last("welcome").roomCode, null);
+    assert.ok(expired.last("lobby"));
+    const fresh = setup().lobby;
+    const afterRestart = client(fresh, "甲", back);
+    assert.equal(afterRestart.last("welcome").roomCode, null);
+    afterRestart.send({ t: "quick" });
+    assert.equal(afterRestart.last("queue").searching, true);
+    afterRestart.session.close();
+    const again = client(fresh, "甲", afterRestart);
+    assert.equal(again.last("welcome").queued, false);
+    again.send({ t: "quick" });
+    assert.equal(again.last("queue").searching, true);
+    again.send({ t: "unquick" });
+    assert.equal(again.last("queue").searching, false);
+});
+
+test("快速匹配跳过房主掉线的空房", () => {
+    const { lobby } = setup();
+    const a = client(lobby, "甲");
+    a.send({ t: "create" });
+    a.session.close();
+    const b = client(lobby, "乙");
+    b.send({ t: "quick" });
+    assert.equal(b.last("queue").searching, true);
+    assert.equal(b.room(), undefined);
+});
+
 test("密码房间：列表可见，进入需要密码", () => {
     const pair = setup();
     const a = client(pair.lobby, "甲");
@@ -229,7 +298,7 @@ test("断线 60 秒内重连保留座位，超时判负", () => {
     assert.equal(room.phase, "finished");
     assert.equal(room.forfeit.seat, 1);
     assert.equal(room.seats[1], null);
-    assert.ok(room.match.hands[1].every(card => card.v === undefined), "判负时不公开对手点数");
+    assert.equal(room.match, null, "判负后不再下发任何手牌和复盘");
 });
 
 test("同一身份在新窗口打开时，旧窗口被踢下线", () => {
@@ -298,6 +367,9 @@ test("对局中离开判负，房间保留给另一位玩家", () => {
     const c = client(pair.lobby, "丙");
     c.send({ t: "join", code: pair.code });
     assert.equal(c.room().me.seat, 0);
+    assert.equal(c.room().phase, "waiting");
+    assert.equal(c.room().match, null);
+    assert.equal(c.room().forfeit, null);
 });
 
 test("表情有频率限制", () => {

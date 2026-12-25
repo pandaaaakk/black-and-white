@@ -3,6 +3,7 @@
 
 const crypto = require("node:crypto");
 const { Match, GameError } = require("./game");
+const { version } = require("../package.json");
 
 const DEFAULT_TIMING = {
     reveal: 2000,       // 只亮颜色的停顿
@@ -141,6 +142,9 @@ class Lobby {
         }
         this.emit(conn, {
             t: "welcome",
+            version,
+            roomCode: player.room?.code ?? null,
+            queued: player.queued,
             id: player.id,
             secret: issued || undefined,
             profile: { name: player.name, avatar: player.avatar },
@@ -305,6 +309,11 @@ class Lobby {
         } else {
             const free = room.seats.indexOf(null);
             if (room.phase === "playing" || free === -1) throw new GameError("room_full");
+            if (room.phase === "finished") {
+                room.phase = "waiting";
+                room.forfeit = null;
+                room.ready = [false, false];
+            }
             room.seats[free] = player.id;
             room.ready[free] = false;
         }
@@ -323,6 +332,9 @@ class Lobby {
             room.spectators.delete(player.id);
         } else {
             if (room.phase === "playing") this.endByForfeit(room, seat);
+            // 复盘只属于原来的两名玩家。有人离座后仅保留判负通知。
+            room.match = null;
+            if (!room.forfeit) room.phase = "waiting";
             room.seats[seat] = null;
             room.ready = [false, false];
             if (room.hostId === player.id) {
@@ -467,7 +479,8 @@ class Lobby {
         this.requireOutside(player);
         if (player.queued) return;
         const open = [...this.rooms.values()]
-            .filter(room => room.phase === "waiting" && !room.passHash && room.seats.includes(null))
+            .filter(room => room.phase === "waiting" && !room.passHash && room.seats.includes(null)
+                && room.seats.some(id => id && this.players.get(id).conns.size))
             .sort((a, b) => a.created - b.created)[0];
         if (open) {
             this.joinRoom(player, { code: open.code });

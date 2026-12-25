@@ -1,6 +1,8 @@
 """Share the local Black & White game through a temporary Cloudflare URL."""
 
+import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
-GAME = "http://127.0.0.1:8765"
+VERSION = json.loads((ROOT / "server" / "package.json").read_text(encoding="utf-8-sig"))["version"]
 CLIENT = ROOT / "cloudflared.exe"
 PUBLIC_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com\b", re.I)
 PROVISION_LIMIT = re.compile(r"provisioning failed with status 429\b", re.I)
@@ -21,8 +23,10 @@ PROVISION_LIMIT = re.compile(r"provisioning failed with status 429\b", re.I)
 def check_game(origin, opener):
     with opener(origin + "/healthz", timeout=5) as response:
         info = json.load(response)
-    if not isinstance(info, dict) or info.get("game") != "black-white" or info.get("protocol") != 2:
-        raise ValueError("这个地址没有返回《黑与白》第二版的健康检查结果")
+    if not isinstance(info, dict) or info.get("ok") is not True or info.get("game") != "black-white":
+        raise ValueError("这个地址没有返回《黑与白》的健康检查结果")
+    if info.get("version") != VERSION or info.get("protocol") != 2:
+        raise ValueError(f"服务版本不符，需要《黑与白》v{VERSION}，请核对端口或关闭旧版")
 
 
 def verify_public(origin, process):
@@ -46,9 +50,9 @@ def verify_public(origin, process):
           f"可用手机流量测试：\n{origin}", flush=True)
 
 
-def run_tunnel(client):
+def run_tunnel(client, game):
     process = subprocess.Popen(
-        [client, "tunnel", "--no-autoupdate", "--url", GAME],
+        [client, "tunnel", "--no-autoupdate", "--url", game],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         encoding="utf-8", errors="replace",
     )
@@ -83,21 +87,27 @@ def run_tunnel(client):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=os.getenv("PORT", "8765"))
+    port = parser.parse_args().port
+    if not 1 <= port <= 65535:
+        parser.error("端口应为 1 到 65535")
+    game = f"http://127.0.0.1:{port}"
     client = str(CLIENT) if CLIENT.is_file() else shutil.which("cloudflared")
     if not client:
         print("请安装 cloudflared 并加入 PATH，或把 cloudflared.exe 放在项目根目录。")
         return 1
     try:
-        check_game(GAME, build_opener(ProxyHandler({})).open)
+        check_game(game, build_opener(ProxyHandler({})).open)
     except (OSError, ValueError) as exc:
-        print(f"请先用 start-game.cmd 启动 8765 上的新版游戏。\n本机检查：{exc}")
+        print(f"请先用 start-game.cmd --port {port} 启动游戏。\n本机检查：{exc}")
         return 1
     for delay in (0, 60, 120):
         if delay:
             print(f"Cloudflare 对创建请求限流。等待 {delay} 秒后再试，按 Ctrl+C 可取消。", flush=True)
             time.sleep(delay)
         print("正在向 Cloudflare 申请游戏临时网址…", flush=True)
-        code, limited = run_tunnel(client)
+        code, limited = run_tunnel(client, game)
         if not limited:
             return code
     print("三次申请都收到 429，尚未创建公网隧道。请稍后再试。")

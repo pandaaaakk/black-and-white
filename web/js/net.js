@@ -30,14 +30,18 @@ export class Net {
         }
         this.ws = ws;
         ws.onopen = () => {
-            this.retry = 0;
+            if (this.ws !== ws) return;
             ws.send(JSON.stringify(this.hello()));
         };
         ws.onmessage = event => {
+            if (this.ws !== ws) return;
             let msg;
             try { msg = JSON.parse(event.data); } catch { return; }
             if (typeof msg.now === "number") this.offset = msg.now - Date.now();
-            if (msg.t === "welcome") this.onStatus("online");
+            if (msg.t === "welcome") {
+                this.retry = 0;
+                this.onStatus("online");
+            }
             this.onMessage(msg);
         };
         ws.onclose = event => {
