@@ -10,6 +10,10 @@ the next round. On a tie, nobody scores and the same player leads again.
 After nine rounds, all cards are revealed. The player with more points wins. Equal scores
 mean a draw. If both players select Ready again, a new match begins.
 
+The host sets a 15, 30 or 60 second turn limit. If time runs out, the server plays a
+random card for you. If you disconnect, you have 60 seconds to return to your seat.
+The turn timer keeps running. Leaving a match or failing to reconnect forfeits the match.
+
 《黑与白》3.1 游戏规则
 
 一、开局

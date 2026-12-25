@@ -1,4 +1,5 @@
 @echo off
+rem Hosts a temporary game on this PC. For the hosted lobby, open play-online.url.
 setlocal
 cd /d "%~dp0"
 where node >nul 2>nul

@@ -14,6 +14,10 @@
 
 配置只声明一个新加坡区的免费 Web Service。固定网址由 Render 分配。应用在单个 Node.js 进程内同时提供网页和 WebSocket 服务。服务空闲时可能休眠，唤醒需要等待。服务重启或重新部署会清空房间，固定大厅地址不变。
 
+## 上线验证
+
+打开 [健康检查](https://black-and-white-ii57.onrender.com/healthz)，确认 `ok` 和 `cloud` 都为 `true`，再用两个浏览器分别创建房间和通过邀请链接加入。自建服务请替换成自己的域名。
+
 ## 本机验证
 
 安装 Node.js 24 后运行以下命令。默认只监听本机，云端由 render.yaml 提供主机地址和运行模式。

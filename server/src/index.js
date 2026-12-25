@@ -127,6 +127,7 @@ function createServer({ lobby = new Lobby(), online = false, cloud = false,
     });
 
     wss.on("connection", (ws, req) => {
+        // Only the host's local browser needs LAN addresses. Remote guests share their current origin.
         ws.localHostPage = !cloud && isLocalBrowser(req);
         let tokens = 20;
         let last = Date.now();

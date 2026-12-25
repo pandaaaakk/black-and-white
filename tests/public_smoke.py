@@ -1,4 +1,8 @@
-"""用两个独立 Chrome 身份验证真实邀请链接。默认临时公网通道，--cloud 使用已部署的大厅。"""
+"""Test joining a password room, playing a round and reconnecting in Chrome.
+
+Run without arguments to open a temporary tunnel to a local server.
+Use --cloud to create a temporary room in the live lobby instead.
+"""
 
 import argparse
 import os
