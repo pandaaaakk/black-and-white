@@ -2,6 +2,8 @@
 
 [Read in Chinese](README.zh-CN.md)
 
+https://black-and-white-ii57.onrender.com/
+
 A two-player card game for phones and computers. No download needed.
 
 1. Pick a nickname and select **Create room**.
