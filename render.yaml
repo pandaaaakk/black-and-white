@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    # The live game follows this branch independently of the main README.
+    # Deploy from cloud-3.1 and keep one instance because rooms are stored in memory.
     branch: cloud-3.1
     autoDeployTrigger: commit
     buildCommand: npm --prefix server ci --omit=dev && npm --prefix server test
